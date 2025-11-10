@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="ar">
+<head>
+<meta charset="UTF-8">
+<title>دليل الهاتف النهائي</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+<style>
+body {
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    background: linear-gradient(135deg, #f5f7fa, #c3cfe2);
+    margin: 0;
+    padding: 20px;
+    direction: rtl;
+}
+.container {
+    max-width: 600px;
+    margin: auto;
+    background: #fff;
+    padding: 25px;
+    border-radius: 15px;
+    box-shadow: 0 10px 25px rgba(0,0,0,0.1);
+}
+h2 { text-align: center; color: #333; }
+.count { text-align: center; font-weight: bold; margin-bottom: 10px; }
+input, button { padding: 10px; margin: 5px 0; border-radius: 8px; border: 1px solid #ccc; outline: none; }
+input[type="file"] { border: none; }
+input:focus { border-color: #007bff; }
+button { border: none; cursor: pointer; transition: 0.3s; }
+button:hover { opacity: 0.85; }
+.add-btn { background-color: #007bff; color: #fff; }
+.add-btn:hover { background-color: #0056b3; }
+.contact { display: flex; justify-content: space-between; align-items: center; background: #f0f4f7; padding: 12px; margin-top: 5px; border-radius: 10px; transition: 0.2s; }
+.contact:hover { background: #e0e7ef; }
+.contact-info { display: flex; align-items: center; gap: 10px; }
+.contact img { width: 50px; height: 50px; border-radius: 50%; object-fit: cover; }
+.contact button.edit { background-color: #ffc107; color: #fff; }
+.contact button.edit:hover { background-color: #e0a800; }
+.contact button.delete { background-color: #dc3545; color: #fff; }
+.contact button.delete:hover { background-color: #a71d2a; }
+.search-input { width: calc(100% - 20px); padding: 10px; margin: 15px 0; border-radius: 8px; }
+.export-btn { background-color: #28a745; color: #fff; }
+.export-btn:hover { background-color: #1e7e34; }
+.import-btn { background-color: #17a2b8; color: #fff; }
+.import-btn:hover { background-color: #117a8b; }
+.letter-section { margin-top: 20px; }
+.letter-section h3 { background: #007bff; color: #fff; padding: 5px 10px; border-radius: 5px; margin: 0; }
+.letter-sidebar {
+    position: fixed;
+    top: 100px;
+    right: 10px;
+    background: rgba(0,0,0,0.05);
+    padding: 5px;
+    border-radius: 10px;
+    text-align: center;
+    user-select: none;
+}
+.letter-sidebar div {
+    margin: 2px 0;
+    padding: 4px;
+    cursor: pointer;
+    font-weight: bold;
+    color: #007bff;
+}
+.letter-sidebar div:hover { color: #0056b3; background: #e0e7ef; border-radius: 4px; }
+.highlight { background-color: yellow; font-weight: bold; }
+</style>
+</head>
+<body>
+
+<div class="container">
+    <h2>📒 دليل الهاتف النهائي</h2>
+
+    <div class="count" id="countDisplay"></div>
+
+    <input type="text" id="search" class="search-input" placeholder="ابحث عن الاسم..." oninput="loadContacts()">
+
+    <input id="nameInput" placeholder="اكتب الاسم">
+    <input id="phoneInput" placeholder="اكتب رقم الهاتف">
+    <input type="file" id="photoInput" accept="image/*">
+    <button class="add-btn" onclick="saveContact()"><i class="fa fa-plus"></i> إضافة / حفظ</button>
+    <button class="add-btn" onclick="clearInputs()"><i class="fa fa-refresh"></i> تحديث / تفريغ الحقول</button>
+    <button class="export-btn" onclick="exportContacts()"><i class="fa fa-download"></i> تصدير JSON</button>
+    <input type="file" id="importFile" accept=".json" style="display:none;" onchange="importContacts(event)">
+    <button class="import-btn" onclick="document.getElementById('importFile').click()"><i class="fa fa-upload"></i> استيراد JSON</button>
+
+    <div id="list"></div>
+</div>
+
+<div class="letter-sidebar" id="letterSidebar"></div>
+
+<script>
+let editId = null;
+
+// ================= Highlight search
+function escapeRegExp(string){ return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+function highlightText(text, search){
+    if(!search) return text;
+    let regex = new RegExp(escapeRegExp(search), 'gi');
+    return text.replace(regex, match => `<span class="highlight">${match}</span>`);
+}
+
+// ================= Compress image before saving
+function compressImage(file, maxWidth, callback){
+    let reader = new FileReader();
+    reader.onload = function(e){
+        let img = new Image();
+        img.onload = function(){
+            let scale = Math.min(1, maxWidth / img.width);
+            let canvas = document.createElement("canvas");
+            canvas.width = img.width * scale;
+            canvas.height = img.height * scale;
+            let ctx = canvas.getContext("2d");
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            callback(canvas.toDataURL("image/jpeg", 0.7)); // ضغط الصورة بنسبة 70%
+        }
+        img.src = e.target.result;
+    }
+    reader.readAsDataURL(file);
+}
+
+// ================= Save / Add contact
+function saveContact(){
+    let name = document.getElementById("nameInput").value.trim();
+    let phone = document.getElementById("phoneInput").value.trim();
+    let photoFile = document.getElementById("photoInput").files[0];
+    if(!name || !phone){ alert("يرجى إدخال الاسم ورقم الهاتف"); return; }
+
+    let contacts = JSON.parse(localStorage.getItem("contacts")) || [];
+
+    function saveToLocal(photoData){
+        if(!editId){ // إضافة جديد
+            let id = Date.now();
+            contacts.push({id, name, phone, photo: photoData});
+            alert("✅ تم الإضافة بنجاح!");
+        } else { // تعديل
+            let contact = contacts.find(c=>c.id===editId);
+            contact.name = name;
+            contact.phone = phone;
+            if(photoData) contact.photo = photoData;
+            alert("✅ تم التعديل بنجاح!");
+        }
+        localStorage.setItem("contacts", JSON.stringify(contacts));
+        clearInputs();
+        editId = null;
+        loadContacts();
+    }
+
+    if(photoFile){
+        compressImage(photoFile, 300, saveToLocal); // ضغط الصورة بعرض 300px
+    } else {
+        saveToLocal(editId ? null : "");
+    }
+}
+
+// ================= Load contacts
+function loadContacts(){
+    let contacts = JSON.parse(localStorage.getItem("contacts")) || [];
+    contacts.sort((a,b)=> a.name.localeCompare(b.name,'ar'));
+    let search = document.getElementById("search").value.toLowerCase();
+    let list = document.getElementById("list");
+    list.innerHTML = "";
+    let sections = {};
+    let visibleCount = 0;
+
+    contacts.forEach(item=>{
+        if(!item.name.toLowerCase().includes(search)) return;
+        visibleCount++;
+        let firstLetter = item.name[0].toUpperCase();
+        if(!sections[firstLetter]) sections[firstLetter] = [];
+        sections[firstLetter].push(item);
+    });
+
+    // Sidebar letters
+    let letters = Object.keys(sections).sort();
+    let sidebar = document.getElementById("letterSidebar");
+    sidebar.innerHTML = "";
+    letters.forEach(letter=>{
+        let div = document.createElement("div");
+        div.textContent = letter;
+        div.onclick = ()=>{ 
+            let sectionElem = document.getElementById('section-'+letter); 
+            if(sectionElem) sectionElem.scrollIntoView({behavior:"smooth"}); 
+        }
+        sidebar.appendChild(div);
+    });
+
+    // Display sections
+    letters.forEach(letter=>{
+        let section = document.createElement("div");
+        section.className = "letter-section";
+        section.id = 'section-' + letter;
+        section.innerHTML = `<h3>${letter}</h3>`;
+        sections[letter].forEach(item=>{
+            let div = document.createElement("div");
+            div.className = "contact";
+            div.innerHTML = `
+                <div class="contact-info">
+                    ${item.photo? `<img src="${item.photo}">`: `<i class="fa fa-user fa-2x"></i>`}
+                    <span>${highlightText(item.name, search)} — ${highlightText(item.phone, search)}</span>
+                </div>
+                <div>
+                    <button class="edit"><i class="fa fa-edit"></i></button>
+                    <button class="delete"><i class="fa fa-trash"></i></button>
+                </div>
+            `;
+            // ربط الأحداث بشكل آمن
+            div.querySelector(".edit").addEventListener("click", ()=> editContact(item.id));
+            div.querySelector(".delete").addEventListener("click", ()=> deleteContact(item.id));
+            section.appendChild(div);
+        });
+        list.appendChild(section);
+    });
+
+    document.getElementById("countDisplay").textContent = `عدد الأشخاص: ${visibleCount}`;
+}
+
+// ================= Edit contact
+function editContact(id){
+    let contacts = JSON.parse(localStorage.getItem("contacts")) || [];
+    let contact = contacts.find(c=>c.id===id);
+    if(!contact) return;
+    document.getElementById("nameInput").value = contact.name;
+    document.getElementById("phoneInput").value = contact.phone;
+    editId = id;
+}
+
+// ================= Delete contact
+function deleteContact(id){
+    let contacts = JSON.parse(localStorage.getItem("contacts")) || [];
+    contacts = contacts.filter(c=>c.id!==id);
+    localStorage.setItem("contacts", JSON.stringify(contacts));
+    loadContacts();
+}
+
+// ================= Export / Import JSON
+function exportContacts(){
+    let contacts = JSON.parse(localStorage.getItem("contacts")) || [];
+    let dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(contacts,null,4));
+    let dlAnchorElem = document.createElement('a');
+    dlAnchorElem.setAttribute("href", dataStr);
+    dlAnchorElem.setAttribute("download","contacts.json");
+    dlAnchorElem.click();
+}
+
+function importContacts(event){
+    let file = event.target.files[0];
+    if(!file) return;
+    let reader = new FileReader();
+    reader.onload = function(e){
+        try{
+            let imported = JSON.parse(e.target.result);
+            if(Array.isArray(imported)){
+                localStorage.setItem("contacts", JSON.stringify(imported));
+                loadContacts();
+                alert("✅ تم استيراد الدليل بنجاح!");
+            } else { alert("ملف غير صالح"); }
+        } catch(err){ alert("خطأ في قراءة الملف"); }
+    }
+    reader.readAsText(file);
+}
+
+// ================= Clear inputs / تحديث الحقول
+function clearInputs(){
+    document.getElementById("nameInput").value="";
+    document.getElementById("phoneInput").value="";
+    document.getElementById("photoInput").value="";
+    editId = null; // إلغاء أي تعديل جاري
+}
+
+document.addEventListener("DOMContentLoaded", loadContacts);
+</script>
+
+</body>
+</html>
